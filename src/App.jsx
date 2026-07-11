@@ -539,7 +539,7 @@ export default function CryptoERPApp() {
             <form onSubmit={handleSignUp} style={{ display: "flex", flexDirection: "column", gap: "16px", maxHeight: "60vh", overflowY: "auto", paddingRight: "4px" }}>
               <div>
                 <label style={{ display: "block", fontSize: "12px", color: "rgba(255,255,255,0.6)", marginBottom: "4px" }}>User name</label>
-                <input type="text" style={inputStyle} value={signUpForm.fullName} onChange={e => setSignUpForm({ ...signUpForm, fullName: e.target.value })} placeholder="John Doe" />
+                <input type="text" style={inputStyle} value={signUpForm.fullName} onChange={e => setSignUpForm({ ...signUpForm, fullName: e.target.value })} placeholder="    " />
               </div>
 
               {/* DYNAMIC INTERNATIONAL COUNTRY SELECT ROUTING LAYER */}
@@ -557,11 +557,11 @@ export default function CryptoERPApp() {
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
                 <div>
                   <label style={{ display: "block", fontSize: "12px", color: "rgba(255,255,255,0.6)", marginBottom: "4px" }}>PhoneNumber</label>
-                  <input type="text" style={inputStyle} value={signUpForm.phoneNumber} onChange={e => setSignUpForm({ ...signUpForm, phoneNumber: e.target.value })} placeholder="677123456" />
+                  <input type="text" style={inputStyle} value={signUpForm.phoneNumber} onChange={e => setSignUpForm({ ...signUpForm, phoneNumber: e.target.value })} placeholder="6xxxxxxxx" />
                 </div>
                 <div>
                   <label style={{ display: "block", fontSize: "12px", color: "rgba(255,255,255,0.6)", marginBottom: "4px" }}>Email Address</label>
-                  <input type="email" style={inputStyle} value={signUpForm.email} onChange={e => setSignUpForm({ ...signUpForm, email: e.target.value })} placeholder="john@cryptoly.com" />
+                  <input type="email" style={inputStyle} value={signUpForm.email} onChange={e => setSignUpForm({ ...signUpForm, email: e.target.value })} placeholder="     " />
                 </div>
               </div>
 
