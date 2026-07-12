@@ -105,12 +105,16 @@ export default function CryptoERPApp() {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [toasts, setToasts] = useState([]);
   const [showForgotModal, setShowForgotModal] = useState(false);
+  const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
+  const [googleReady, setGoogleReady] = useState(false);
+  
   
   // Deposit Orchestration Modal State
   const [showDepositModal, setShowDepositModal] = useState(false);
   const [depositForm, setDepositForm] = useState({
     gateway: "Physical Cash",
-    amount: ""
+    amount: "",
+    assetType: "FCFA"
   });
 
   // Authentication Forms
@@ -139,6 +143,19 @@ export default function CryptoERPApp() {
     btc: 0, 
     eth: 0
   });
+  const [admins, setAdmins] = useState(() => {
+    const stored = localStorage.getItem("cryptoly_admins");
+    return stored ? JSON.parse(stored) : [{
+      id: "ADMIN-01",
+      name: "Primary Admin",
+      email: "azerty237@gmail.com",
+      password: "Azerty237@",
+      role: "admin"
+    }];
+  });
+  const [adminForm, setAdminForm] = useState({ fullName: "", email: "", password: "" });
+
+  const isAdmin = user?.role === "admin";
 
   // Filters & Optimization State Variables
   const [txSearch, setTxSearch] = useState("");
@@ -146,7 +163,7 @@ export default function CryptoERPApp() {
   const [custSearch, setCustSearch] = useState("");
 
   // System Fixed Conversion Baseline Metrics
-  const rates = { USDT: 650, BTC: 42000000, ETH: 2200000 };
+  const [rates, setRates] = useState({ USDT: 650, BTC: 42000000, ETH: 2200000 });
 
   // --- COMPONENT INITIALIZATION MATRIX ---
   useEffect(() => {
@@ -154,8 +171,11 @@ export default function CryptoERPApp() {
     styleSheet.innerText = `
       @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
       @keyframes slideIn { from { opacity: 0; transform: translateX(30px); } to { opacity: 1; transform: translateX(0); } }
-      input:focus, select:focus { outline: none; border-color: #3b82f6 !important; box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.15) !important; }
-      .premium-hover:hover { background: rgba(255, 255, 255, 0.08) !important; transform: translateY(-2px); transition: all 0.2s ease; }
+      input:focus, select:focus { outline: none; border-color: #3b82f6 !important; box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.18) !important; }
+      .premium-hover:hover { background: rgba(255, 255, 255, 0.1) !important; transform: translateY(-3px); transition: all 0.2s ease; }
+      .premium-button:hover { transform: translateY(-1px); filter: brightness(1.06); }
+      .dashboard-row:hover { transform: translateY(-2px); background: rgba(255,255,255,0.06); }
+      table tbody tr:hover { background: rgba(59, 130, 246, 0.06); }
     `;
     document.head.appendChild(styleSheet);
 
@@ -165,11 +185,17 @@ export default function CryptoERPApp() {
     const storedTreasury = localStorage.getItem("cryptoly_treasury");
     const sessionUser = localStorage.getItem("cryptoly_session");
 
-    if (storedCustomers) setCustomers(JSON.parse(storedCustomers));
-    else {
+    if (storedCustomers) {
+      const loaded = JSON.parse(storedCustomers).map(c => ({
+        ...c,
+        balances: c.balances || { cash: 0, mtn: 0, orange: 0, usdt: 0, btc: 0, eth: 0 }
+      }));
+      setCustomers(loaded);
+      localStorage.setItem("cryptoly_customers", JSON.stringify(loaded));
+    } else {
       const sampleCust = [
-        { id: "CUST-8831", name: "Amadou Diallo", email: "diallo@domain.cm", phone: "+237 677 12 34 56", country: "Cameroon", tier: "Low Risk", status: "Verified" },
-        { id: "CUST-4102", name: "Claire Ngo", email: "claire@domain.com", phone: "+237 699 88 77 66", country: "Cameroon", tier: "Medium Risk", status: "Pending" }
+        { id: "CUST-8831", name: "Amadou Diallo", email: "diallo@domain.cm", phone: "+237 677 12 34 56", country: "Cameroon", tier: "Low Risk", status: "Verified", balances: { cash: 0, mtn: 0, orange: 0, usdt: 0, btc: 0, eth: 0 } },
+        { id: "CUST-4102", name: "Claire Ngo", email: "claire@domain.com", phone: "+237 699 88 77 66", country: "Cameroon", tier: "Medium Risk", status: "Pending", balances: { cash: 0, mtn: 0, orange: 0, usdt: 0, btc: 0, eth: 0 } }
       ];
       setCustomers(sampleCust);
       localStorage.setItem("cryptoly_customers", JSON.stringify(sampleCust));
@@ -186,8 +212,93 @@ export default function CryptoERPApp() {
     }
 
     if (storedTreasury) setTreasury(JSON.parse(storedTreasury));
-    if (sessionUser) setUser(JSON.parse(sessionUser));
+
+    const storedAdmins = localStorage.getItem("cryptoly_admins");
+    if (!storedAdmins) {
+      localStorage.setItem("cryptoly_admins", JSON.stringify(admins));
+    }
+
+    if (sessionUser) {
+      const sessionData = JSON.parse(sessionUser);
+      if (!sessionData.role) {
+        const matchedAdmin = admins.some(a => a.email.toLowerCase() === sessionData.email.toLowerCase());
+        sessionData.role = matchedAdmin ? "admin" : "customer";
+      }
+      setUser(sessionData);
+    }
   }, []);
+
+  // --- GOOGLE IDENTITY SERVICES INTEGRATION ---
+  const decodeJwt = (token) => {
+    try {
+      const base64Url = token.split('.')[1];
+      const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+      const jsonPayload = decodeURIComponent(atob(base64).split('').map(c => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2)).join(''));
+      return JSON.parse(jsonPayload);
+    } catch (e) {
+      return {};
+    }
+  };
+
+  useEffect(() => {
+    const clientId = (GOOGLE_CLIENT_ID || '').trim();
+    if (!clientId) {
+      setGoogleReady(false);
+      return;
+    }
+
+    const handleGoogleCallback = (resp) => {
+      if (!resp || !resp.credential) {
+        showToast('Google authentication failed.', 'error');
+        return;
+      }
+      const payload = decodeJwt(resp.credential);
+      const activeSession = {
+        name: payload.name || payload.email || 'Google User',
+        email: payload.email,
+        picture: payload.picture,
+        id: payload.sub,
+        status: 'Verified'
+      };
+      setUser(activeSession);
+      localStorage.setItem('cryptoly_session', JSON.stringify(activeSession));
+      showToast(`Signed in as ${payload.email}`);
+    };
+
+    const script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.defer = true;
+    script.onload = () => {
+      try {
+        if (window.google && window.google.accounts && window.google.accounts.id) {
+          window.google.accounts.id.initialize({ client_id: GOOGLE_CLIENT_ID, callback: handleGoogleCallback });
+          setGoogleReady(true);
+        }
+      } catch (e) {
+        console.error('Google Identity init error', e);
+        setGoogleReady(false);
+      }
+    };
+    document.body.appendChild(script);
+    return () => {
+      document.body.removeChild(script);
+      setGoogleReady(false);
+    };
+  }, []);
+
+  const handleGoogleButton = () => {
+    const clientId = (GOOGLE_CLIENT_ID || '').trim();
+    if (!clientId) {
+      showToast('Google Client ID is not configured. Set VITE_GOOGLE_CLIENT_ID in your environment.', 'error');
+      return;
+    }
+    if (window.google && window.google.accounts && window.google.accounts.id) {
+      window.google.accounts.id.prompt();
+    } else {
+      showToast('Google Identity is loading. Please wait a moment and try again.', 'error');
+    }
+  };
 
   // --- GLOBAL TOAST SYSTEM TRIGGER ---
   const showToast = (message, type = "success") => {
@@ -247,20 +358,59 @@ export default function CryptoERPApp() {
     }
 
     let updatedTreasury = { ...treasury };
-    if (depositForm.gateway === "Physical Cash") updatedTreasury.cash += amt;
-    else if (depositForm.gateway === "MTN Mobile Money") updatedTreasury.mtn += amt;
-    else if (depositForm.gateway === "Orange Money") updatedTreasury.orange += amt;
+    const isCustomerDeposit = user?.role === "customer";
+    let assetLabel = depositForm.assetType === "FCFA" ? "FIAT INBOUND" : depositForm.assetType;
+    let fiatValue = 0;
+    let cryptoAmount = 0;
 
-    setTreasury(updatedTreasury);
-    localStorage.setItem("cryptoly_treasury", JSON.stringify(updatedTreasury));
+    if (isCustomerDeposit) {
+      const custIndex = customers.findIndex(c => c.email.toLowerCase() === user.email.toLowerCase());
+      if (custIndex >= 0) {
+        const updatedCustomers = [...customers];
+        const balances = { ...updatedCustomers[custIndex].balances };
+
+        if (depositForm.assetType === "FCFA") {
+          if (depositForm.gateway === "Physical Cash") balances.cash += amt;
+          else if (depositForm.gateway === "MTN Mobile Money") balances.mtn += amt;
+          else if (depositForm.gateway === "Orange Money") balances.orange += amt;
+          fiatValue = amt;
+        } else if (depositForm.assetType === "BTC") {
+          balances.btc += amt;
+          cryptoAmount = amt;
+        } else if (depositForm.assetType === "ETH") {
+          balances.eth += amt;
+          cryptoAmount = amt;
+        }
+
+        updatedCustomers[custIndex] = { ...updatedCustomers[custIndex], balances };
+        setCustomers(updatedCustomers);
+        localStorage.setItem("cryptoly_customers", JSON.stringify(updatedCustomers));
+      }
+    } else {
+      if (depositForm.assetType === "FCFA") {
+        if (depositForm.gateway === "Physical Cash") updatedTreasury.cash += amt;
+        else if (depositForm.gateway === "MTN Mobile Money") updatedTreasury.mtn += amt;
+        else if (depositForm.gateway === "Orange Money") updatedTreasury.orange += amt;
+        fiatValue = amt;
+      } else if (depositForm.assetType === "BTC") {
+        updatedTreasury.btc += amt;
+        cryptoAmount = amt;
+      } else if (depositForm.assetType === "ETH") {
+        updatedTreasury.eth += amt;
+        cryptoAmount = amt;
+      }
+
+      setTreasury(updatedTreasury);
+      localStorage.setItem("cryptoly_treasury", JSON.stringify(updatedTreasury));
+    }
 
     const newTx = {
       id: "DEP-" + Math.floor(1000 + Math.random() * 9000),
       customer: user.name,
       type: "BUY",
-      asset: "FIAT INBOUND",
-      fiatAmount: amt,
-      cryptoAmount: 0,
+      asset: assetLabel,
+      fiatAmount: fiatValue,
+      cryptoAmount,
       method: depositForm.gateway,
       date: new Date().toISOString().replace('T', ' ').substring(0, 16)
     };
@@ -269,7 +419,7 @@ export default function CryptoERPApp() {
     setTransactions(finalTx);
     localStorage.setItem("cryptoly_transactions", JSON.stringify(finalTx));
 
-    showToast(`Successfully deposited ${amt.toLocaleString()} FCFA to ${depositForm.gateway}.`);
+    showToast(`Successfully deposited ${depositForm.assetType === 'FCFA' ? amt.toLocaleString() + ' FCFA' : amt + ' ' + depositForm.assetType} to ${depositForm.gateway}.`);
     setDepositForm(prev => ({ ...prev, amount: "" }));
     setShowDepositModal(false);
   };
@@ -282,12 +432,14 @@ export default function CryptoERPApp() {
       return;
     }
     const matched = customers.find(c => c.email.toLowerCase() === loginForm.email.toLowerCase());
-    if (matched || loginForm.email === "admin@cryptoly.com") {
+    const adminMatch = admins.find(a => a.email.toLowerCase() === loginForm.email.toLowerCase() && a.password === loginForm.password);
+    if (adminMatch || matched) {
       const activeSession = {
-        name: matched ? matched.name : "System Operator Core",
+        name: adminMatch ? adminMatch.name : matched.name,
         email: loginForm.email,
+        role: adminMatch ? "admin" : "customer",
         tier: matched ? matched.tier : "Tier 3 Admin Node",
-        id: matched ? matched.id : "ADMIN-01",
+        id: adminMatch ? adminMatch.id : matched.id,
         status: "Verified"
       };
       setUser(activeSession);
@@ -296,6 +448,40 @@ export default function CryptoERPApp() {
     } else {
       showToast("Access key or identity parameter vector missing.", "error");
     }
+  };
+
+  const handleAddAdmin = (e) => {
+    e.preventDefault();
+    const { fullName, email, password } = adminForm;
+    if (!fullName || !email || !password) {
+      showToast("Admin creation requires name, email and password.", "error");
+      return;
+    }
+    if (admins.some(a => a.email.toLowerCase() === email.toLowerCase())) {
+      showToast("An admin already exists with that email.", "error");
+      return;
+    }
+
+    const newAdmin = {
+      id: "ADMIN-" + Math.floor(1000 + Math.random() * 9000),
+      name: fullName,
+      email,
+      password,
+      role: "admin"
+    };
+
+    const updatedAdmins = [...admins, newAdmin];
+    setAdmins(updatedAdmins);
+    localStorage.setItem("cryptoly_admins", JSON.stringify(updatedAdmins));
+    setAdminForm({ fullName: "", email: "", password: "" });
+    showToast("Admin successfully added.");
+  };
+
+  const handleRemoveAdmin = (id) => {
+    const updatedAdmins = admins.filter(admin => admin.id !== id);
+    setAdmins(updatedAdmins);
+    localStorage.setItem("cryptoly_admins", JSON.stringify(updatedAdmins));
+    showToast("Admin removed from the system.");
   };
 
   const handleSignUp = (e) => {
@@ -320,14 +506,22 @@ export default function CryptoERPApp() {
     const selectedCountryName = COUNTRY_DIAL_MATRIX.find(c => c.code === country)?.name || country;
     const assignedId = "CUST-" + Math.floor(1000 + Math.random() * 9000);
     const updatedCustomers = [...customers, {
-      id: assignedId, name: fullName, email, phone: phoneCheck.completePhone, country: selectedCountryName, tier: riskTier, status: "Verified"
+      id: assignedId,
+      name: fullName,
+      email,
+      phone: phoneCheck.completePhone,
+      country: selectedCountryName,
+      tier: riskTier,
+      status: "Verified",
+      balances: { cash: 0, mtn: 0, orange: 0, usdt: 0, btc: 0, eth: 0 }
     }];
 
     setCustomers(updatedCustomers);
     localStorage.setItem("cryptoly_customers", JSON.stringify(updatedCustomers));
 
-    const activeSession = { name: fullName, email, tier: riskTier, id: assignedId, status: "Verified" };
+    const activeSession = { name: fullName, email, role: "customer", tier: riskTier, id: assignedId, status: "Verified" };
     setUser(activeSession);
+    if (loginForm.rememberMe) localStorage.setItem("cryptoly_session", JSON.stringify(activeSession));
     showToast("Ecosystem entity architecture configured safely.");
   };
 
@@ -352,6 +546,13 @@ export default function CryptoERPApp() {
         cryptoAmount: val,
         fiatAmount: val ? (parseFloat(val) * rate).toFixed(0) : ""
       }));
+    }
+  };
+
+  const handleRateChange = (asset, value) => {
+    const parsed = parseFloat(value);
+    if (!isNaN(parsed)) {
+      setRates(prev => ({ ...prev, [asset]: parsed }));
     }
   };
 
@@ -415,21 +616,32 @@ export default function CryptoERPApp() {
   };
 
   // --- COMPILATION LIVE ADAPTIVE MEMOIZATION ARRAYS ---
+  const customerBalances = useMemo(() => {
+    if (user?.role !== "customer") return null;
+    const found = customers.find(c => c.email.toLowerCase() === user.email.toLowerCase());
+    return found?.balances || { cash: 0, mtn: 0, orange: 0, usdt: 0, btc: 0, eth: 0 };
+  }, [user, customers]);
+
+  const balanceSource = user?.role === "customer" ? customerBalances || { cash: 0, mtn: 0, orange: 0, usdt: 0, btc: 0, eth: 0 } : treasury;
+
   const totalFiatValue = useMemo(() => {
-    return treasury.cash + treasury.mtn + treasury.orange;
-  }, [treasury]);
+    return balanceSource.cash + balanceSource.mtn + balanceSource.orange;
+  }, [balanceSource]);
 
   const totalCryptoFiatValue = useMemo(() => {
-    return (treasury.usdt * rates.USDT) + (treasury.btc * rates.BTC) + (treasury.eth * rates.ETH);
-  }, [treasury]);
+    return (balanceSource.usdt * rates.USDT) + (balanceSource.btc * rates.BTC) + (balanceSource.eth * rates.ETH);
+  }, [balanceSource, rates]);
 
   const filteredTx = useMemo(() => {
     return transactions.filter(t => {
+      if (user?.role === "customer" && t.customer.toLowerCase() !== user.name.toLowerCase()) {
+        return false;
+      }
       const matchSearch = t.customer.toLowerCase().includes(txSearch.toLowerCase()) || t.id.includes(txSearch);
       const matchType = txFilter === "ALL" || t.type === txFilter;
       return matchSearch && matchType;
     });
-  }, [transactions, txSearch, txFilter]);
+  }, [transactions, txSearch, txFilter, user]);
 
   const filteredCust = useMemo(() => {
     return customers.filter(c => c.name.toLowerCase().includes(custSearch.toLowerCase()) || c.id.includes(custSearch));
@@ -437,34 +649,69 @@ export default function CryptoERPApp() {
 
   // --- MASTER GLASSMORPHISM STYLING CONFIGURATION SCHEMES ---
   const glassStyle = {
-    background: "rgba(30, 41, 59, 0.4)",
-    backdropFilter: "blur(24px)",
-    border: "1px solid rgba(255, 255, 255, 0.08)",
-    borderRadius: "20px"
+    background: "linear-gradient(180deg, rgba(15, 23, 42, 0.82), rgba(12, 18, 35, 0.72))",
+    backdropFilter: "blur(28px)",
+    border: "1px solid rgba(255, 255, 255, 0.1)",
+    borderRadius: "24px",
+    boxShadow: "0 24px 60px rgba(0, 0, 0, 0.25)",
+    transition: "all 0.3s ease"
   };
 
   const inputStyle = {
-    background: "rgba(15, 23, 42, 0.6)",
-    border: "1px solid rgba(255, 255, 255, 0.12)",
-    borderRadius: "12px",
+    background: "rgba(15, 23, 42, 0.75)",
+    border: "1px solid rgba(255, 255, 255, 0.14)",
+    borderRadius: "14px",
     padding: "14px 16px",
-    color: "#fff",
+    color: "#e2e8f0",
     fontSize: "14px",
     width: "100%",
     boxSizing: "border-box",
-    transition: "all 0.2s"
+    transition: "all 0.2s ease",
+    boxShadow: "inset 0 1px 1px rgba(255,255,255,0.04)"
+  };
+
+  const googleButtonStyle = {
+    width: "100%",
+    padding: "14px",
+    background: "rgba(255, 255, 255, 0.06)",
+    border: "1px solid rgba(255, 255, 255, 0.12)",
+    borderRadius: "14px",
+    color: "#fff",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: "10px",
+    cursor: "pointer",
+    fontWeight: "600",
+    fontSize: "14px",
+    marginBottom: "24px",
+    transition: "background 0.2s ease, transform 0.2s ease",
+    boxShadow: "0 12px 30px rgba(0, 0, 0, 0.15)"
+  };
+
+  const googleIconStyle = {
+    width: "18px",
+    height: "18px"
+  };
+
+  const rateInputStyle = {
+    ...inputStyle,
+    background: "rgba(15, 23, 42, 0.85)",
+    border: "1px solid rgba(255, 255, 255, 0.18)",
+    marginLeft: "12px",
+    width: "130px"
   };
 
   const btnPremium = {
-    background: "linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)",
+    background: "linear-gradient(135deg, #2563eb 0%, #1e40af 100%)",
     color: "#fff",
-    border: "none",
-    borderRadius: "12px",
+    border: "1px solid rgba(59, 130, 246, 0.28)",
+    borderRadius: "16px",
     padding: "14px 24px",
-    fontWeight: "600",
+    fontWeight: "700",
     cursor: "pointer",
-    boxShadow: "0 4px 20px rgba(37, 99, 235, 0.25)",
-    transition: "transform 0.2s"
+    boxShadow: "0 18px 40px rgba(37, 99, 235, 0.18)",
+    transition: "all 0.2s ease"
   };
 
   // --- GATEWAY CHECK: VIEW RENDER FOR AUTH INTERFACE ---
@@ -490,21 +737,20 @@ export default function CryptoERPApp() {
             <p style={{ color: "rgba(255,255,255,0.5)", fontSize: "14px", margin: "4px 0 0 0" }}> Digital Asset Management Suite</p>
           </div>
 
-          {/* Authentic Multi-Color Google OAuth Button Layout */}
-<button onClick={() => showToast("Google authentication suite deferred to subsequent deployment stage.", "success")} style={{
-  width: "100%", padding: "14px", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.1)", borderRadius: "12px", color: "#fff",
-  display: "flex", alignItems: "center", justifyContent: "center", gap: "10px", cursor: "pointer", fontWeight: "500", fontSize: "14px", marginBottom: "24px"
-}}>
-  <svg style={{ width: "18px", height: "18px" }} viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-    <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/>
-    <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/>
-    <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" fill="#FBBC05"/>
-    <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" fill="#EA4335"/>
-  </svg>
-  Continue with Google
-</button>
+          
 
-          <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "24px", color: "rgba(255,255,255,0.2)", fontSize: "11px", letterSpacing: "1px" }}>
+          <button onClick={handleGoogleButton} style={googleButtonStyle}>
+            <svg style={googleIconStyle} viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+              <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/>
+              <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/>
+              <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" fill="#FBBC05"/>
+              <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" fill="#EA4335"/>
+            </svg>
+            Continue with Google
+          </button>
+          <div id="g_id_signin" style={{ display: 'none', width: '100%' }}></div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '24px', color: 'rgba(255,255,255,0.2)', fontSize: '11px', letterSpacing: '1px' }}>
             <div style={{ flex: 1, height: "1px", background: "rgba(255,255,255,0.08)" }}></div>
             OR SIGN IN VIA LOCAL OPERATIONS BRIDGE
             <div style={{ flex: 1, height: "1px", background: "rgba(255,255,255,0.08)" }}></div>
@@ -539,7 +785,7 @@ export default function CryptoERPApp() {
             <form onSubmit={handleSignUp} style={{ display: "flex", flexDirection: "column", gap: "16px", maxHeight: "60vh", overflowY: "auto", paddingRight: "4px" }}>
               <div>
                 <label style={{ display: "block", fontSize: "12px", color: "rgba(255,255,255,0.6)", marginBottom: "4px" }}>User name</label>
-                <input type="text" style={inputStyle} value={signUpForm.fullName} onChange={e => setSignUpForm({ ...signUpForm, fullName: e.target.value })} placeholder="    " />
+                <input type="text" style={inputStyle} value={signUpForm.fullName} onChange={e => setSignUpForm({ ...signUpForm, fullName: e.target.value })} placeholder="John Doe" />
               </div>
 
               {/* DYNAMIC INTERNATIONAL COUNTRY SELECT ROUTING LAYER */}
@@ -557,11 +803,11 @@ export default function CryptoERPApp() {
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
                 <div>
                   <label style={{ display: "block", fontSize: "12px", color: "rgba(255,255,255,0.6)", marginBottom: "4px" }}>PhoneNumber</label>
-                  <input type="text" style={inputStyle} value={signUpForm.phoneNumber} onChange={e => setSignUpForm({ ...signUpForm, phoneNumber: e.target.value })} placeholder="6xxxxxxxx" />
+                  <input type="text" style={inputStyle} value={signUpForm.phoneNumber} onChange={e => setSignUpForm({ ...signUpForm, phoneNumber: e.target.value })} placeholder="677123456" />
                 </div>
                 <div>
                   <label style={{ display: "block", fontSize: "12px", color: "rgba(255,255,255,0.6)", marginBottom: "4px" }}>Email Address</label>
-                  <input type="email" style={inputStyle} value={signUpForm.email} onChange={e => setSignUpForm({ ...signUpForm, email: e.target.value })} placeholder="     " />
+                  <input type="email" style={inputStyle} value={signUpForm.email} onChange={e => setSignUpForm({ ...signUpForm, email: e.target.value })} placeholder="john@cryptoly.com" />
                 </div>
               </div>
 
@@ -633,42 +879,51 @@ export default function CryptoERPApp() {
   // --- COMPREHENSIVE ERP INTERFACE MAIN WORKSPACE ENVIRONMENT ---
   return (
     <div style={{
-      minHeight: "100vh", background: "#090d16", color: "#f1f5f9", fontFamily: "system-ui, -apple-system, sans-serif",
+      minHeight: "100vh", color: "#f8fafc", fontFamily: "system-ui, -apple-system, sans-serif",
+      background: "radial-gradient(circle at top left, rgba(59, 130, 246, 0.14), transparent 28%), radial-gradient(circle at bottom right, rgba(16, 185, 129, 0.1), transparent 22%), #060b16",
       display: "grid", gridTemplateColumns: isSidebarCollapsed ? "80px 1fr" : "280px 1fr", transition: "all 0.3s cubic-bezier(0.4, 0, 0.2, 1)"
     }}>
       <ToastContainer toasts={toasts} removeToast={removeToast} />
 
       {/* --- MASTER NAVIGATION SIDEBAR SUITE --- */}
       <aside style={{
-        background: "rgba(13, 20, 35, 0.7)", borderRight: "1px solid rgba(255,255,255,0.06)", backdropFilter: "blur(30px)",
-        display: "flex", flexDirection: "column", justifyContent: "space-between", padding: "24px 16px", position: "sticky", top: 0, height: "100vh", boxSizing: "border-box"
+        background: "linear-gradient(180deg, rgba(8, 15, 30, 0.96), rgba(6, 10, 18, 0.96))", borderRight: "1px solid rgba(255,255,255,0.08)", backdropFilter: "blur(32px)",
+        display: "flex", flexDirection: "column", justifyContent: "space-between", padding: "24px 18px", position: "sticky", top: 0, height: "100vh", boxSizing: "border-box"
       }}>
         <div>
           <div style={{ display: "flex", alignItems: "center", justifyContent: isSidebarCollapsed ? "center" : "space-between", marginBottom: "36px", padding: "0 8px" }}>
             {!isSidebarCollapsed && (
-              <span style={{ fontWeight: "900", fontSize: "22px", letterSpacing: "1px", background: "linear-gradient(135deg, #60a5fa, #2563eb)", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent" }}>
-                CRYPTOLY
-              </span>
+              <div>
+                <span style={{ fontWeight: "900", fontSize: "22px", letterSpacing: "1px", background: "linear-gradient(135deg, #60a5fa, #0ea5e9)", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent" }}>
+                  CRYPTOLY
+                </span>
+                <div style={{ fontSize: "11px", color: "rgba(255,255,255,0.45)", marginTop: "6px", letterSpacing: "0.08em" }}>Premium Finance Dashboard</div>
+              </div>
             )}
             <button onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)} style={{
-              background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: "8px", color: "#fff", width: "32px", height: "32px", cursor: "pointer"
+              background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.12)", borderRadius: "10px", color: "#fff", width: "36px", height: "36px", cursor: "pointer", boxShadow: "0 8px 18px rgba(0,0,0,0.18)"
             }}>{isSidebarCollapsed ? "→" : "←"}</button>
           </div>
 
           <nav style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
             {[
               { name: "Dashboard", icon: "📊" },
-              { name: "Customers", icon: "👥" },
               { name: "Operations Hub", icon: "⚡" },
               { name: "Treasury Matrix", icon: "🏦" },
-              { name: "Ecosystem Analytics", icon: "📈" }
+              ...(isAdmin ? [
+                { name: "Customers", icon: "👥" },
+                { name: "Ecosystem Analytics", icon: "📈" },
+                { name: "Financial Report", icon: "💼" },
+                { name: "Admin Management", icon: "🛠️" }
+              ] : [])
             ].map(item => {
               const active = activeTab === item.name;
               return (
                 <div key={item.name} onClick={() => setActiveTab(item.name)} style={{
-                  display: "flex", alignItems: "center", gap: "14px", padding: "14px 16px", borderRadius: "12px", cursor: "pointer",
-                  background: active ? "rgba(37, 99, 235, 0.15)" : "transparent", color: active ? "#3b82f6" : "rgba(255,255,255,0.6)",
-                  borderLeft: active ? "3px solid #3b82f6" : "3px solid transparent", fontWeight: active ? "600" : "400", justifyContent: isSidebarCollapsed ? "center" : "flex-start", transition: "all 0.2s"
+                  display: "flex", alignItems: "center", gap: "14px", padding: "14px 16px", borderRadius: "16px", cursor: "pointer",
+                  background: active ? "linear-gradient(135deg, rgba(37,99,235,0.16), rgba(59,130,246,0.08))" : "rgba(255,255,255,0.02)", color: active ? "#fff" : "rgba(255,255,255,0.72)",
+                  borderLeft: active ? "4px solid #3b82f6" : "4px solid transparent", fontWeight: active ? "700" : "500", justifyContent: isSidebarCollapsed ? "center" : "flex-start", transition: "all 0.2s ease",
+                  boxShadow: active ? "0 16px 30px rgba(37, 99, 235, 0.12)" : "none"
                 }} title={item.name}>
                   <span style={{ fontSize: "18px" }}>{item.icon}</span>
                   {!isSidebarCollapsed && <span>{item.name}</span>}
@@ -694,7 +949,7 @@ export default function CryptoERPApp() {
       {/* --- WORKSPACE PANEL --- */}
       <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
         <header style={{
-          background: "rgba(9, 13, 22, 0.6)", borderBottom: "1px solid rgba(255,255,255,0.05)", backdropFilter: "blur(20px)", padding: "20px 32px",
+          background: "rgba(6, 10, 18, 0.9)", borderBottom: "1px solid rgba(255,255,255,0.08)", backdropFilter: "blur(28px)", padding: "24px 32px",
           display: "flex", justifyContent: "space-between", alignItems: "center", position: "sticky", top: 0, zIndex: 999
         }}>
           <div>
@@ -731,27 +986,27 @@ export default function CryptoERPApp() {
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "18px" }}>
                   <div style={{ ...glassStyle, padding: "22px" }} className="premium-hover">
                     <div style={{ color: "rgba(255,255,255,0.4)", fontSize: "13px" }}>Physical Cash Desk Vault</div>
-                    <h2 style={{ fontSize: "24px", fontWeight: "800", margin: "10px 0 0 0", color: "#fff" }}>{treasury.cash.toLocaleString()} FCFA</h2>
+                    <h2 style={{ fontSize: "24px", fontWeight: "800", margin: "10px 0 0 0", color: "#fff" }}>{balanceSource.cash.toLocaleString()} FCFA</h2>
                   </div>
                   <div style={{ ...glassStyle, padding: "22px" }} className="premium-hover">
                     <div style={{ color: "rgba(255,255,255,0.4)", fontSize: "13px" }}>MTN Mobile Money Liquidity Node</div>
-                    <h2 style={{ fontSize: "24px", fontWeight: "800", margin: "10px 0 0 0", color: "#f6f33b" }}>{treasury.mtn.toLocaleString()} FCFA</h2>
+                    <h2 style={{ fontSize: "24px", fontWeight: "800", margin: "10px 0 0 0", color: "#3b82f6" }}>{balanceSource.mtn.toLocaleString()} FCFA</h2>
                   </div>
                   <div style={{ ...glassStyle, padding: "22px" }} className="premium-hover">
                     <div style={{ color: "rgba(255,255,255,0.4)", fontSize: "13px" }}>Orange Money Channel Reserve Node</div>
-                    <h2 style={{ fontSize: "24px", fontWeight: "800", margin: "10px 0 0 0", color: "#ff6b00" }}>{treasury.orange.toLocaleString()} FCFA</h2>
+                    <h2 style={{ fontSize: "24px", fontWeight: "800", margin: "10px 0 0 0", color: "#ff6b00" }}>{balanceSource.orange.toLocaleString()} FCFA</h2>
                   </div>
                   <div style={{ ...glassStyle, padding: "22px" }} className="premium-hover">
                     <div style={{ color: "rgba(255,255,255,0.4)", fontSize: "13px" }}>USDT Ledger Matrix Weight</div>
-                    <h2 style={{ fontSize: "24px", fontWeight: "800", margin: "10px 0 0 0", color: "#10b981" }}>{treasury.usdt.toLocaleString()} <span style={{ fontSize: "14px" }}>USDT</span></h2>
+                    <h2 style={{ fontSize: "24px", fontWeight: "800", margin: "10px 0 0 0", color: "#10b981" }}>{balanceSource.usdt.toLocaleString()} <span style={{ fontSize: "14px" }}>USDT</span></h2>
                   </div>
                   <div style={{ ...glassStyle, padding: "22px" }} className="premium-hover">
                     <div style={{ color: "rgba(255,255,255,0.4)", fontSize: "13px" }}>Bitcoin Core Token Allocation</div>
-                    <h2 style={{ fontSize: "24px", fontWeight: "800", margin: "10px 0 0 0", color: "#f59e0b" }}>{treasury.btc} <span style={{ fontSize: "14px" }}>BTC</span></h2>
+                    <h2 style={{ fontSize: "24px", fontWeight: "800", margin: "10px 0 0 0", color: "#f59e0b" }}>{balanceSource.btc} <span style={{ fontSize: "14px" }}>BTC</span></h2>
                   </div>
                   <div style={{ ...glassStyle, padding: "22px" }} className="premium-hover">
                     <div style={{ color: "rgba(255,255,255,0.4)", fontSize: "13px" }}>Ethereum Layer Infrastructure Allocation</div>
-                    <h2 style={{ fontSize: "24px", fontWeight: "800", margin: "10px 0 0 0", color: "#6366f1" }}>{treasury.eth} <span style={{ fontSize: "14px" }}>ETH</span></h2>
+                    <h2 style={{ fontSize: "24px", fontWeight: "800", margin: "10px 0 0 0", color: "#6366f1" }}>{balanceSource.eth} <span style={{ fontSize: "14px" }}>ETH</span></h2>
                   </div>
                 </div>
 
@@ -795,7 +1050,7 @@ export default function CryptoERPApp() {
                     </thead>
                     <tbody>
                       {filteredTx.map(tx => (
-                        <tr key={tx.id} style={{ borderBottom: "1px solid rgba(255,255,255,0.04)" }}>
+                        <tr key={tx.id} className="dashboard-row" style={{ borderBottom: "1px solid rgba(255,255,255,0.04)" }}>
                           <td style={{ padding: "12px", fontWeight: "bold", color: "#3b82f6" }}>{tx.id}</td>
                           <td style={{ padding: "12px" }}>{tx.customer}</td>
                           <td style={{ padding: "12px" }}>
@@ -894,9 +1149,18 @@ export default function CryptoERPApp() {
                 <div>
                   <h3 style={{ margin: "0 0 16px 0", fontSize: "16px" }}>Active Network Evaluation Oracle Ratios</h3>
                   <div style={{ display: "flex", flexDirection: "column", gap: "12px", fontSize: "14px" }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", background: "rgba(255,255,255,0.02)", padding: "12px", borderRadius: "8px" }}><span>USDT / FCFA</span><strong>650 FCFA</strong></div>
-                    <div style={{ display: "flex", justifyContent: "space-between", background: "rgba(255,255,255,0.02)", padding: "12px", borderRadius: "8px" }}><span>BTC / FCFA</span><strong>42,000,000 FCFA</strong></div>
-                    <div style={{ display: "flex", justifyContent: "space-between", background: "rgba(255,255,255,0.02)", padding: "12px", borderRadius: "8px" }}><span>ETH / FCFA</span><strong>2,200,000 FCFA</strong></div>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: "rgba(255,255,255,0.02)", padding: "12px", borderRadius: "8px" }}>
+                      <span style={{ color: "rgba(255,255,255,0.8)" }}>USDT / FCFA</span>
+                      <input type="number" min="0" style={rateInputStyle} value={rates.USDT} onChange={e => handleRateChange("USDT", e.target.value)} />
+                    </div>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: "rgba(255,255,255,0.02)", padding: "12px", borderRadius: "8px" }}>
+                      <span style={{ color: "rgba(255,255,255,0.8)" }}>BTC / FCFA</span>
+                      <input type="number" min="0" style={rateInputStyle} value={rates.BTC} onChange={e => handleRateChange("BTC", e.target.value)} />
+                    </div>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: "rgba(255,255,255,0.02)", padding: "12px", borderRadius: "8px" }}>
+                      <span style={{ color: "rgba(255,255,255,0.8)" }}>ETH / FCFA</span>
+                      <input type="number" min="0" style={rateInputStyle} value={rates.ETH} onChange={e => handleRateChange("ETH", e.target.value)} />
+                    </div>
                   </div>
                 </div>
                 <div style={{ background: "rgba(0,0,0,0.2)", padding: "20px", borderRadius: "12px", border: "1px solid rgba(255,255,255,0.04)" }}>
@@ -915,17 +1179,17 @@ export default function CryptoERPApp() {
                 <div style={{ background: "rgba(255,255,255,0.02)", padding: "24px", borderRadius: "16px", border: "1px solid rgba(255,255,255,0.04)" }}>
                   <h4 style={{ margin: "0 0 16px 0", color: "rgba(255,255,255,0.5)" }}>Fiat Capital Reserves Ledger</h4>
                   <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-                    <div style={{ display: "flex", justifyContent: "space-between" }}><span>Physical Desk Liquid Vault</span><strong>{treasury.cash.toLocaleString()} FCFA</strong></div>
-                    <div style={{ display: "flex", justifyContent: "space-between" }}><span>MTN Mobile Money Pool Balance</span><strong>{treasury.mtn.toLocaleString()} FCFA</strong></div>
-                    <div style={{ display: "flex", justifyContent: "space-between" }}><span>Orange Money Channel Base Pool</span><strong>{treasury.orange.toLocaleString()} FCFA</strong></div>
+                    <div style={{ display: "flex", justifyContent: "space-between" }}><span>Physical Desk Liquid Vault</span><strong>{balanceSource.cash.toLocaleString()} FCFA</strong></div>
+                    <div style={{ display: "flex", justifyContent: "space-between" }}><span>MTN Mobile Money Pool Balance</span><strong>{balanceSource.mtn.toLocaleString()} FCFA</strong></div>
+                    <div style={{ display: "flex", justifyContent: "space-between" }}><span>Orange Money Channel Base Pool</span><strong>{balanceSource.orange.toLocaleString()} FCFA</strong></div>
                   </div>
                 </div>
                 <div style={{ background: "rgba(255,255,255,0.02)", padding: "24px", borderRadius: "16px", border: "1px solid rgba(255,255,255,0.04)" }}>
                   <h4 style={{ margin: "0 0 16px 0", color: "rgba(255,255,255,0.5)" }}>Crypto Digital Reserve Liquidity Assets</h4>
                   <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-                    <div style={{ display: "flex", justifyContent: "space-between" }}><span>USDT Layer Balance Depth</span><strong>{treasury.usdt.toLocaleString()} USDT</strong></div>
-                    <div style={{ display: "flex", justifyContent: "space-between" }}><span>Bitcoin Asset Reserve Weight</span><strong>{treasury.btc} BTC</strong></div>
-                    <div style={{ display: "flex", justifyContent: "space-between" }}><span>Ethereum Virtual Layer Weight</span><strong>{treasury.eth} ETH</strong></div>
+                    <div style={{ display: "flex", justifyContent: "space-between" }}><span>USDT Layer Balance Depth</span><strong>{balanceSource.usdt.toLocaleString()} USDT</strong></div>
+                    <div style={{ display: "flex", justifyContent: "space-between" }}><span>Bitcoin Asset Reserve Weight</span><strong>{balanceSource.btc} BTC</strong></div>
+                    <div style={{ display: "flex", justifyContent: "space-between" }}><span>Ethereum Virtual Layer Weight</span><strong>{balanceSource.eth} ETH</strong></div>
                   </div>
                 </div>
               </div>
@@ -940,6 +1204,81 @@ export default function CryptoERPApp() {
                 {(totalFiatValue + totalCryptoFiatValue).toLocaleString()} FCFA
               </div>
               <p style={{ color: "rgba(255,255,255,0.4)", fontSize: "14px", marginTop: "8px" }}>Aggregated infrastructure performance parameters are certified safe.</p>
+            </div>
+          )}
+
+          {activeTab === "Financial Report" && isAdmin && (
+            <div style={{ ...glassStyle, padding: "32px" }}>
+              <h3 style={{ margin: "0 0 16px 0" }}>Financial Reporting Suite</h3>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "24px" }}>
+                <div style={{ background: "rgba(255,255,255,0.02)", padding: "24px", borderRadius: "16px", border: "1px solid rgba(255,255,255,0.05)" }}>
+                  <h4 style={{ margin: "0 0 12px 0", color: "rgba(255,255,255,0.6)" }}>Total Fiat Liquidity</h4>
+                  <div style={{ fontSize: "28px", fontWeight: "800" }}>{totalFiatValue.toLocaleString()} FCFA</div>
+                </div>
+                <div style={{ background: "rgba(255,255,255,0.02)", padding: "24px", borderRadius: "16px", border: "1px solid rgba(255,255,255,0.05)" }}>
+                  <h4 style={{ margin: "0 0 12px 0", color: "rgba(255,255,255,0.6)" }}>Total Crypto Value</h4>
+                  <div style={{ fontSize: "28px", fontWeight: "800" }}>~{totalCryptoFiatValue.toLocaleString()} FCFA</div>
+                </div>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "18px", marginTop: "24px" }}>
+                <div style={{ background: "rgba(255,255,255,0.02)", padding: "20px", borderRadius: "14px", border: "1px solid rgba(255,255,255,0.05)" }}>
+                  <div style={{ color: "rgba(255,255,255,0.5)", fontSize: "13px", marginBottom: "8px" }}>BTC Reserves</div>
+                  <div style={{ fontSize: "22px", fontWeight: "700" }}>{treasury.btc} BTC</div>
+                </div>
+                <div style={{ background: "rgba(255,255,255,0.02)", padding: "20px", borderRadius: "14px", border: "1px solid rgba(255,255,255,0.05)" }}>
+                  <div style={{ color: "rgba(255,255,255,0.5)", fontSize: "13px", marginBottom: "8px" }}>ETH Reserves</div>
+                  <div style={{ fontSize: "22px", fontWeight: "700" }}>{treasury.eth} ETH</div>
+                </div>
+                <div style={{ background: "rgba(255,255,255,0.02)", padding: "20px", borderRadius: "14px", border: "1px solid rgba(255,255,255,0.05)" }}>
+                  <div style={{ color: "rgba(255,255,255,0.5)", fontSize: "13px", marginBottom: "8px" }}>Net Position</div>
+                  <div style={{ fontSize: "22px", fontWeight: "700" }}>{(totalFiatValue + totalCryptoFiatValue).toLocaleString()} FCFA</div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === "Admin Management" && isAdmin && (
+            <div style={{ ...glassStyle, padding: "32px" }}>
+              <h3 style={{ margin: "0 0 24px 0" }}>Admin Management</h3>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "24px" }}>
+                <div style={{ background: "rgba(255,255,255,0.02)", padding: "24px", borderRadius: "16px", border: "1px solid rgba(255,255,255,0.05)" }}>
+                  <h4 style={{ margin: "0 0 12px 0", color: "rgba(255,255,255,0.6)" }}>Create New Admin</h4>
+                  <form onSubmit={handleAddAdmin} style={{ display: "grid", gap: "16px" }}>
+                    <div>
+                      <label style={{ display: "block", fontSize: "12px", color: "rgba(255,255,255,0.6)", marginBottom: "6px" }}>Full Name</label>
+                      <input type="text" style={inputStyle} value={adminForm.fullName} onChange={e => setAdminForm({ ...adminForm, fullName: e.target.value })} />
+                    </div>
+                    <div>
+                      <label style={{ display: "block", fontSize: "12px", color: "rgba(255,255,255,0.6)", marginBottom: "6px" }}>Email</label>
+                      <input type="email" style={inputStyle} value={adminForm.email} onChange={e => setAdminForm({ ...adminForm, email: e.target.value })} />
+                    </div>
+                    <div>
+                      <label style={{ display: "block", fontSize: "12px", color: "rgba(255,255,255,0.6)", marginBottom: "6px" }}>Password</label>
+                      <input type="password" style={inputStyle} value={adminForm.password} onChange={e => setAdminForm({ ...adminForm, password: e.target.value })} />
+                    </div>
+                    <button type="submit" style={{ ...btnPremium, padding: "12px 20px", fontSize: "14px" }}>Add Admin</button>
+                  </form>
+                </div>
+
+                <div style={{ background: "rgba(255,255,255,0.02)", padding: "24px", borderRadius: "16px", border: "1px solid rgba(255,255,255,0.05)" }}>
+                  <h4 style={{ margin: "0 0 12px 0", color: "rgba(255,255,255,0.6)" }}>Active Admins</h4>
+                  <div style={{ display: "grid", gap: "12px" }}>
+                    {admins.map(admin => (
+                      <div key={admin.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px", borderRadius: "12px", background: "rgba(255,255,255,0.04)" }}>
+                        <div>
+                          <div style={{ fontWeight: "700" }}>{admin.name}</div>
+                          <div style={{ fontSize: "12px", color: "rgba(255,255,255,0.6)" }}>{admin.email}</div>
+                        </div>
+                        {admin.email !== "azerty237@gmail.com" && (
+                          <button onClick={() => handleRemoveAdmin(admin.id)} style={{ background: "rgba(239,68,68,0.1)", border: "1px solid rgba(239,68,68,0.2)", borderRadius: "10px", color: "#ef4444", padding: "8px 12px", cursor: "pointer", fontSize: "12px" }}>
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
             </div>
           )}
         </main>
@@ -965,8 +1304,19 @@ export default function CryptoERPApp() {
               </div>
 
               <div>
-                <label style={{ display: "block", fontSize: "12px", color: "rgba(255,255,255,0.6)", marginBottom: "6px" }}>Deposit Injection Amount (FCFA)</label>
-                <input type="number" style={inputStyle} placeholder="e.g. 500000" value={depositForm.amount} onChange={e => setDepositForm({ ...depositForm, amount: e.target.value })} />
+                <label style={{ display: "block", fontSize: "12px", color: "rgba(255,255,255,0.6)", marginBottom: "6px" }}>Asset Type</label>
+                <select style={inputStyle} value={depositForm.assetType} onChange={e => setDepositForm({ ...depositForm, assetType: e.target.value })}>
+                  <option value="FCFA">FIAT (FCFA)</option>
+                  <option value="BTC">Bitcoin Core (BTC)</option>
+                  <option value="ETH">Ethereum (ETH)</option>
+                </select>
+              </div>
+
+              <div>
+                <label style={{ display: "block", fontSize: "12px", color: "rgba(255,255,255,0.6)", marginBottom: "6px" }}>
+                  Deposit Amount ({depositForm.assetType === 'FCFA' ? 'FCFA' : depositForm.assetType})
+                </label>
+                <input type="number" step={depositForm.assetType === 'FCFA' ? '1' : '0.000001'} style={inputStyle} placeholder={depositForm.assetType === 'FCFA' ? 'e.g. 500000' : 'e.g. 0.05'} value={depositForm.amount} onChange={e => setDepositForm({ ...depositForm, amount: e.target.value })} />
               </div>
 
               <div style={{ background: "rgba(255,255,255,0.02)", padding: "14px", borderRadius: "10px", fontSize: "12px", color: "rgba(255,255,255,0.4)", border: "1px solid rgba(255,255,255,0.05)" }}>
